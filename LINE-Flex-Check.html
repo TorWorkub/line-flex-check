@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>LINE Flex Check • ตัวเช็ก JSON</title>
+<style>
+:root{color-scheme:dark;--bg:#0c1419;--surface:#131f26;--line:#33444c;--muted:#b3c5ca;--mint:#98f5cc;--red:#ffb5ac;--amber:#ffe19a}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 5% 0%,#1a3335,transparent 55%),var(--bg);color:#eff6f5;font:16px/1.6 system-ui,sans-serif;min-height:100vh}
+main{width:min(1110px,100%);margin:auto;padding:30px 18px 40px}header{margin-bottom:24px}.badge{display:inline-block;border:1px solid #4b746a;padding:3px 10px;border-radius:99px;color:var(--mint);font-size:.8rem}
+h1{font-size:clamp(2rem,6vw,3.4rem);line-height:1.15;margin:.22em 0}.subtitle,p{margin:.35em 0}.subtle,.subtitle,footer{color:var(--muted)}.grid{display:grid;grid-template-columns:minmax(0,1.13fr) minmax(0,1fr);gap:16px;align-items:start}
+section{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;min-width:0}h2{font-size:1.15rem;margin:0 0 7px}textarea{display:block;width:100%;min-height:250px;resize:vertical;background:#0a1217;color:#ebf8f5;border:1px solid #50656c;border-radius:10px;margin:12px 0;padding:12px;font:16px/1.5 ui-monospace,monospace;tab-size:2}
+button{font:inherit;cursor:pointer;background:#1e3037;border:1px solid #4c666e;color:#edf6f6;border-radius:9px;padding:8px 12px;min-height:44px}button:hover{border-color:var(--mint)}button.primary{font-weight:700;background:var(--mint);color:#072820;border-color:var(--mint)}
+:focus-visible{outline:2px solid #b6fff0;outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:8px}.result{border-radius:10px;padding:10px 12px;background:#20323a;font-weight:650}.result.ok{color:var(--mint)}.result.bad{color:var(--red)}
+ul{padding:0;list-style:none}li{margin:0 0 8px;padding:9px 10px;border:1px solid var(--line);border-left:3px solid var(--red);border-radius:8px;overflow-wrap:anywhere}li.warning{border-left-color:var(--amber)}li strong{color:var(--red)}li.warning strong{color:var(--amber)}code{color:#adebde;overflow-wrap:anywhere}footer{font-size:.86rem;margin-top:15px}a{color:var(--mint)}@media(max-width:760px){.grid{grid-template-columns:1fr}main{padding-top:21px}textarea{min-height:180px}}
+</style>
+</head>
+<body>
+<main>
+<header><span class="badge">ต้นแบบ · ตรวจในเครื่อง</span><h1>LINE Flex Check</h1><p class="subtitle">วาง JSON ของป้าย LINE Flex แล้วดูว่าควรแก้ที่ช่องไหน</p></header>
+<div class="grid">
+<section aria-labelledby="input-title">
+<h2 id="input-title"><label for="input">JSON ที่ต้องการตรวจ</label></h2>
+<p class="subtle" id="hint">รองรับข้อความ Flex แบบเต็ม หรือเฉพาะ bubble / carousel</p>
+<textarea id="input" aria-describedby="hint" placeholder='{"type": "flex", ...}' spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="300000"></textarea>
+<div class="actions">
+<button type="button" class="primary" id="check">ตรวจ JSON</button>
+<button type="button" id="demo-ok">ตัวอย่างถูก</button>
+<button type="button" id="demo-bad">ตัวอย่างมีปัญหา</button>
+<button type="button" id="clear">ล้าง</button>
+</div>
+</section>
+<section aria-labelledby="result-title">
+<h2 id="result-title">ผลตรวจ</h2>
+<div id="status" class="result" role="status" aria-live="polite">ยังไม่ได้ตรวจ</div>
+<ul id="issues" aria-label="รายละเอียดปัญหา"></ul>
+<p class="subtle">ตรวจเฉพาะกฎพื้นฐานในต้นแบบ ไม่รับประกันว่า LINE API จะรับหรือแสดงผลตรงตามที่ตั้งใจ</p>
+</section>
+</div>
+<footer>ไม่ใช้ token ไม่อัปโหลดข้อมูล และไม่ส่งข้อความเข้า LINE · <a href="https://developers.line.biz/en/reference/messaging-api/#flex-message" target="_blank" rel="noopener noreferrer">เอกสาร LINE Developers</a></footer>
+</main>
+<script id="validator">
+function validateFlex(raw) {
+  const errors=[], warnings=[];
+  const result={errors,warnings};
+  const put=(arr,path,message)=>{ if(arr.length<50) arr.push({path,message}); };
+  const err=(p,m)=>put(errors,p,m), warn=(p,m)=>put(warnings,p,m);
+  const obj=v=>v!==null && typeof v==='object' && !Array.isArray(v);
+  const str=v=>typeof v==='string' && v.trim()!=='';
+  const present=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+  if(!raw.trim()) {err('$','วาง JSON ก่อนกดตรวจ');return result;}
+  if(raw.length>=300000) {err('$','ข้อมูลยาวเกินขนาดที่ต้นแบบรองรับ');return result;}
+  let root;
+  try {root=JSON.parse(raw);} catch(e) {
+    const pos=/position (\d+)/i.exec(e.message), line=/line (\d+) column (\d+)/i.exec(e.message);
+    let where='';
+    if(line) where=' (บรรทัด '+line[1]+' คอลัมน์ '+line[2]+')';
+    else if(pos) {const pre=raw.slice(0,Number(pos[1])).split('\n');where=' (บรรทัด '+pre.length+' คอลัมน์ '+(pre.at(-1).length+1)+')';}
+    err('$','รูปแบบ JSON ไม่ถูกต้อง'+where+' ลองเช็กวงเล็บ เครื่องหมายคำพูด หรือจุลภาค');return result;
+  }
+  let count=0;
+  function size(v,p,limit) {
+    try {
+      if(new TextEncoder().encode(JSON.stringify(v)).length>limit)
+        warn(p,'ขนาด JSON แบบย่อเกิน '+(limit/1000)+' KB ตามการคำนวณในเครื่อง ควรลดขนาดก่อนส่ง');
+    } catch {warn(p,'ไม่สามารถประเมินขนาด JSON ได้');}
+  }
+  function component(n,p,depth,spanOnly=false) {
+    if(++count>10000 || depth>64) {err(p,'ซ้อนระดับหรือมีองค์ประกอบเกินที่ต้นแบบรองรับ');return;}
+    if(!obj(n)){err(p,'องค์ประกอบต้องเป็นอ็อบเจ็กต์');return;}
+    const valid=['box','button','image','video','icon','text','span','separator','filler'];
+    if(spanOnly ? n.type!=='span' : !valid.includes(n.type)) {
+      err(p+'.type',spanOnly?'ตรงนี้ต้องเป็น span':'ไม่รู้จัก type ขององค์ประกอบ Flex');return;
+    }
+    const children=(onlySpan=false)=>{
+      if(!Array.isArray(n.contents)){err(p+'.contents','ต้องเป็น array');return;}
+      n.contents.forEach((x,i)=>component(x,p+'.contents['+i+']',depth+1,onlySpan));
+    };
+    if(n.type==='box'){
+      if(!['horizontal','vertical','baseline'].includes(n.layout)) err(p+'.layout','ระบุ horizontal, vertical หรือ baseline');
+      children();
+    }
+    if(n.type==='text'){
+      if(present(n,'contents')) children(true);
+      else if(!str(n.text)) err(p+'.text','ระบุข้อความ หรือใส่ contents แบบ span');
+    }
+    if(n.type==='span' && !str(n.text)) err(p+'.text','ระบุข้อความของ span');
+    if(n.type==='button' && (!obj(n.action)||!str(n.action.type))) err(p+'.action','ปุ่มต้องมี action และระบุ type');
+    if(['image','video','icon'].includes(n.type)){
+      let https=false;
+      try {https=typeof n.url==='string' && /^https:\/\//i.test(n.url) && new URL(n.url).protocol==='https:';} catch {}
+      if(!https) err(p+'.url','ต้องระบุ URL ที่ขึ้นต้นด้วย https://');
+    }
+  }
+  function bubble(n,p) {
+    if(!obj(n)){err(p,'แต่ละ bubble ต้องเป็นอ็อบเจ็กต์');return;}
+    if(n.type!=='bubble'){err(p+'.type','ตรงนี้ต้องเป็น bubble');return;}
+    size(n,p,30000);
+    for(const part of ['header','hero','body','footer']) {
+      if(!present(n,part)) continue;
+      const path=p+'.'+part, v=n[part];
+      if(part!=='hero' && obj(v) && v.type!=='box'){err(path+'.type','ส่วน '+part+' ต้องเป็น box');continue;}
+      component(v,path,1);
+    }
+  }
+  function container(n,p) {
+    if(!obj(n)){err(p,'ต้องเป็นอ็อบเจ็กต์ bubble หรือ carousel');return;}
+    if(n.type==='bubble'){bubble(n,p);return;}
+    if(n.type!=='carousel'){err(p+'.type','ต้องเป็น bubble หรือ carousel');return;}
+    if(!Array.isArray(n.contents)||n.contents.length<1||n.contents.length>12) {
+      err(p+'.contents','carousel ต้องมี bubble 1–12 ใบ');return;
+    }
+    size(n,p,50000);
+    n.contents.forEach((x,i)=>bubble(x,p+'.contents['+i+']'));
+  }
+  if(!obj(root)){err('$','วางอ็อบเจ็กต์ Flex หนึ่งรายการ ไม่ใช่ array หรือข้อความ');return result;}
+  if(root.type==='flex'){
+    if(!str(root.altText)) err('$.altText','ระบุข้อความสำรอง altText');
+    else if(Array.from(root.altText).length>1500) err('$.altText','altText ยาวเกิน 1,500 ตัวอักษร');
+    container(root.contents,'$.contents');
+  } else if(['bubble','carousel'].includes(root.type)) {
+    warn('$','นี่คือเฉพาะตัวป้าย หากส่งผ่าน Messaging API ต้องห่อด้วย type: flex และ altText');
+    container(root,'$');
+  } else err('$.type','ต้องเป็น flex, bubble หรือ carousel');
+  return result;
+}
+</script>
+<script>
+(() => {
+  const by=id=>document.getElementById(id);
+  const input=by('input'), status=by('status'), issues=by('issues');
+  const demo={type:'flex',altText:'ร้านตัวอย่าง: สรุปยอดวันนี้',contents:{type:'bubble',body:{type:'box',layout:'vertical',contents:[{type:'text',text:'สรุปยอดร้านตัวอย่าง',weight:'bold'},{type:'text',text:'ยอดรวม 1,250 บาท'}]}}};
+  const broken={type:'flex',contents:{type:'bubble',body:{type:'box',layout:'diagonal',contents:[{type:'text'},{type:'button'}]}}};
+  function reset(){status.className='result';status.textContent='ยังไม่ได้ตรวจ';issues.replaceChildren();}
+  function run(){
+    const {errors,warnings}=validateFlex(input.value);
+    issues.replaceChildren();
+    status.className='result '+(errors.length?'bad':warnings.length?'':'ok');
+    status.textContent=errors.length
+      ? 'พบข้อผิดพลาด '+errors.length+(errors.length===50?'+':'')+' จุด'+(warnings.length?' · คำเตือน '+warnings.length+' จุด':'')
+      : warnings.length?'ไม่พบข้อผิดพลาดพื้นฐาน · มีคำเตือน '+warnings.length+' จุด':'ไม่พบข้อผิดพลาดจากกฎพื้นฐานที่ตรวจ';
+    for (const [kind,entries] of [['error',errors],['warning',warnings]]) {
+      for (const item of entries) {
+        const li=document.createElement('li'), title=document.createElement('strong'), code=document.createElement('code');
+        li.className=kind;
+        title.textContent=kind==='error'?'ข้อผิดพลาด: ':'คำเตือน: ';
+        code.textContent=item.path;
+        li.append(title,code,document.createElement('br'),document.createTextNode(item.message));
+        issues.append(li);
+      }
+    }
+  }
+  by('check').onclick=run;
+  by('demo-ok').onclick=()=>{input.value=JSON.stringify(demo,null,2);run();};
+  by('demo-bad').onclick=()=>{input.value=JSON.stringify(broken,null,2);run();};
+  by('clear').onclick=()=>{input.value='';reset();input.focus();};
+  input.oninput=reset;
+  input.onkeydown=event=>{if(event.key==='Enter' && (event.ctrlKey||event.metaKey)){event.preventDefault();run();}};
+})();
+</script>
+</body>
+</html>
