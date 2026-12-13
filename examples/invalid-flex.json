@@ -1,0 +1,14 @@
+{
+  "type": "flex",
+  "contents": {
+    "type": "bubble",
+    "body": {
+      "type": "box",
+      "layout": "diagonal",
+      "contents": [
+        { "type": "text" },
+        { "type": "button" }
+      ]
+    }
+  }
+}
